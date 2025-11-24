@@ -1,0 +1,382 @@
+# Loan Processing System (C)
+
+This repository contains a small **Loan Processing System** written in C. It demonstrates using data structures (linked lists and structs) to automate loan tasks: eligibility checking, interest estimation, and repayment scheduling (amortization). The project is command-line, modular, documented, and GitHub-friendly.
+
+---
+
+## Project structure (what to create locally)
+
+```
+LoanProcessingSystem_C/
+├── Makefile
+├── README.md
+├── .gitignore
+└── src/
+    ├── main.c
+    ├── loan.h
+    └── loan.c
+```
+
+---
+
+## Quick setup
+
+1. Create the directory structure above and copy the files from this doc into corresponding files.
+2. From the project root run:
+
+```
+make
+./bin/loan_system
+```
+
+3. Data is saved in a simple text file `data.txt` created in the program working directory.
+
+---
+
+## Features
+
+- Add customers and apply for loans
+- Basic eligibility check (based on monthly income and existing obligations)
+- Interest estimation (simple monthly amortization using fixed annual rate)
+- Generate repayment schedule (amortization table)
+- Persist data to a `data.txt` file (simple load/save)
+- Uses linked lists to store customers and loans (demonstrates data structures)
+
+---
+
+## Files
+
+Below are the source files. Place them in `src/` and use the provided Makefile.
+
+---
+
+// ===== src/loan.h =====
+
+```c
+#ifndef LOAN_H
+#define LOAN_H
+
+#include <stdio.h>
+
+#define NAME_LEN 100
+
+typedef struct Loan {
+    int loan_id;
+    double principal;
+    double annual_rate; // in percentage, e.g. 7.5
+    int term_months;    // repayment months
+    struct Loan *next;
+} Loan;
+
+typedef struct Customer {
+    int customer_id;
+    char name[NAME_LEN];
+    double monthly_income;
+    double monthly_obligations; // other EMIs
+    Loan *loans; // linked list of loans for this customer
+    struct Customer *next;
+} Customer;
+
+// Linked-list head containers (for simplicity)
+extern Customer *customers_head;
+
+// Core operations
+void add_customer(const char *name, double income, double obligations);
+Customer* find_customer(int customer_id);
+void apply_loan(int customer_id, double principal, double annual_rate, int term_months);
+int check_eligibility(Customer *c, double principal, double annual_rate, int term_months);
+
+double monthly_payment(double principal, double annual_rate, int term_months);
+void print_amortization(double principal, double annual_rate, int term_months);
+
+// Persistence
+void save_data_to_file(const char *filename);
+void load_data_from_file(const char *filename);
+
+// Utilities
+void list_customers();
+void list_customer_loans(int customer_id);
+
+#endif // LOAN_H
+```
+
+// ===== src/loan.c =====
+
+```c
+#include "loan.h"
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+Customer *customers_head = NULL;
+static int next_customer_id = 1;
+static int next_loan_id = 1;
+
+void add_customer(const char *name, double income, double obligations) {
+    Customer *c = (Customer*)malloc(sizeof(Customer));
+    c->customer_id = next_customer_id++;
+    strncpy(c->name, name, NAME_LEN-1);
+    c->name[NAME_LEN-1] = '\0';
+    c->monthly_income = income;
+    c->monthly_obligations = obligations;
+    c->loans = NULL;
+    c->next = customers_head;
+    customers_head = c;
+    printf("Added customer '%s' with ID %d\n", c->name, c->customer_id);
+}
+
+Customer* find_customer(int customer_id) {
+    Customer *cur = customers_head;
+    while (cur) {
+        if (cur->customer_id == customer_id) return cur;
+        cur = cur->next;
+    }
+    return NULL;
+}
+
+// Monthly payment formula for amortizing loan
+// M = P * r / (1 - (1+r)^-n) where r = monthly rate
+
+double monthly_payment(double principal, double annual_rate, int term_months) {
+    if (term_months <= 0) return 0.0;
+    double r = annual_rate / 100.0 / 12.0;
+    if (r <= 0) return principal / term_months;
+    double denom = 1.0 - pow(1.0 + r, -term_months);
+    return principal * r / denom;
+}
+
+int check_eligibility(Customer *c, double principal, double annual_rate, int term_months) {
+    if (!c) return 0;
+    double monthly_pay = monthly_payment(principal, annual_rate, term_months);
+    // Basic rule: (existing obligations + new EMI) should be <= 60% of income
+    double projected_total = c->monthly_obligations + monthly_pay;
+    double threshold = 0.60 * c->monthly_income;
+    printf("Projected total obligations = %.2f, threshold = %.2f\n", projected_total, threshold);
+    return projected_total <= threshold;
+}
+
+void apply_loan(int customer_id, double principal, double annual_rate, int term_months) {
+    Customer *c = find_customer(customer_id);
+    if (!c) {
+        printf("Customer id %d not found.\n", customer_id);
+        return;
+    }
+    if (!check_eligibility(c, principal, annual_rate, term_months)) {
+        printf("Loan rejected: not eligible.\n");
+        return;
+    }
+    Loan *ln = (Loan*)malloc(sizeof(Loan));
+    ln->loan_id = next_loan_id++;
+    ln->principal = principal;
+    ln->annual_rate = annual_rate;
+    ln->term_months = term_months;
+    ln->next = c->loans;
+    c->loans = ln;
+    // Update customer's monthly obligations by adding this EMI (so future eligibility considers it)
+    double emi = monthly_payment(principal, annual_rate, term_months);
+    c->monthly_obligations += emi;
+    printf("Loan approved! Loan ID %d, EMI = %.2f\n", ln->loan_id, emi);
+}
+
+void print_amortization(double principal, double annual_rate, int term_months) {
+    double r = annual_rate / 100.0 / 12.0;
+    double balance = principal;
+    double emi = monthly_payment(principal, annual_rate, term_months);
+    printf("\nAmortization schedule (principal=%.2f, annual_rate=%.2f, months=%d)\n", principal, annual_rate, term_months);
+    printf("Month | Payment | Interest | Principal Paid | Remaining\n");
+    for (int m = 1; m <= term_months; ++m) {
+        double interest = balance * r;
+        double principal_paid = emi - interest;
+        if (principal_paid > balance) principal_paid = balance;
+        balance -= principal_paid;
+        printf("%5d | %7.2f | %8.2f | %13.2f | %9.2f\n", m, emi, interest, principal_paid, balance < 1e-6 ? 0.0 : balance);
+        if (balance <= 0.0) break;
+    }
+    printf("\nTotal monthly EMI = %.2f\n", emi);
+}
+
+void list_customers() {
+    Customer *c = customers_head;
+    if (!c) { printf("No customers yet.\n"); return; }
+    printf("Customers:\n");
+    while (c) {
+        printf("ID %d | %s | Income=%.2f | Obligations=%.2f\n", c->customer_id, c->name, c->monthly_income, c->monthly_obligations);
+        c = c->next;
+    }
+}
+
+void list_customer_loans(int customer_id) {
+    Customer *c = find_customer(customer_id);
+    if (!c) { printf("Customer not found.\n"); return; }
+    printf("Loans for %s (ID %d):\n", c->name, c->customer_id);
+    Loan *l = c->loans;
+    if (!l) { printf("  None\n"); return; }
+    while (l) {
+        double emi = monthly_payment(l->principal, l->annual_rate, l->term_months);
+        printf("  LoanID %d | Principal %.2f | Rate %.2f%% | Term %d months | EMI %.2f\n", l->loan_id, l->principal, l->annual_rate, l->term_months, emi);
+        l = l->next;
+    }
+}
+
+// Persistence: very simple text format
+void save_data_to_file(const char *filename) {
+    FILE *f = fopen(filename, "w");
+    if (!f) { perror("save_data_to_file fopen"); return; }
+    Customer *c = customers_head;
+    while (c) {
+        fprintf(f, "C|%d|%s|%f|%f\n", c->customer_id, c->name, c->monthly_income, c->monthly_obligations);
+        Loan *l = c->loans;
+        while (l) {
+            fprintf(f, "L|%d|%d|%f|%f|%d\n", c->customer_id, l->loan_id, l->principal, l->annual_rate, l->term_months);
+            l = l->next;
+        }
+        c = c->next;
+    }
+    fclose(f);
+    printf("Data saved to %s\n", filename);
+}
+
+void load_data_from_file(const char *filename) {
+    FILE *f = fopen(filename, "r");
+    if (!f) { /* no file yet is okay */ return; }
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        if (line[0] == 'C') {
+            // Customer line: C|custid|name|income|obligations
+            int id; char name[NAME_LEN]; double income, obligations;
+            if (sscanf(line, "C|%d|%99[^|]|%lf|%lf", &id, name, &income, &obligations) >= 4) {
+                // create customer with same id (adjust next_customer_id if needed)
+                Customer *c = (Customer*)malloc(sizeof(Customer));
+                c->customer_id = id;
+                strncpy(c->name, name, NAME_LEN-1); c->name[NAME_LEN-1]='\0';
+                c->monthly_income = income;
+                c->monthly_obligations = obligations;
+                c->loans = NULL;
+                c->next = customers_head;
+                customers_head = c;
+                if (id >= next_customer_id) next_customer_id = id + 1;
+            }
+        } else if (line[0] == 'L') {
+            // Loan line: L|custid|loanid|principal|rate|term
+            int custid, loanid, term; double principal, rate;
+            if (sscanf(line, "L|%d|%d|%lf|%lf|%d", &custid, &loanid, &principal, &rate, &term) >= 5) {
+                Customer *c = find_customer(custid);
+                if (!c) continue;
+                Loan *l = (Loan*)malloc(sizeof(Loan));
+                l->loan_id = loanid;
+                l->principal = principal;
+                l->annual_rate = rate;
+                l->term_months = term;
+                l->next = c->loans;
+                c->loans = l;
+                if (loanid >= next_loan_id) next_loan_id = loanid + 1;
+            }
+        }
+    }
+    fclose(f);
+}
+```
+
+// ===== src/main.c =====
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include "loan.h"
+
+void print_menu() {
+    printf("\n=== Loan Processing System ===\n");
+    printf("1. Add customer\n");
+    printf("2. List customers\n");
+    printf("3. Apply for loan\n");
+    printf("4. List customer loans\n");
+    printf("5. Show amortization schedule\n");
+    printf("6. Save data\n");
+    printf("7. Exit\n");
+    printf("Choose: ");
+}
+
+int main() {
+    const char *datafile = "data.txt";
+    load_data_from_file(datafile);
+    int choice;
+    while (1) {
+        print_menu();
+        if (scanf("%d", &choice) != 1) { scanf("%*s"); continue; }
+        if (choice == 1) {
+            char name[NAME_LEN]; double income, obligations;
+            printf("Name: "); scanf("%s", name);
+            printf("Monthly income: "); scanf("%lf", &income);
+            printf("Monthly obligations (existing EMIs): "); scanf("%lf", &obligations);
+            add_customer(name, income, obligations);
+        } else if (choice == 2) {
+            list_customers();
+        } else if (choice == 3) {
+            int cid; double principal, rate; int term;
+            printf("Customer ID: "); scanf("%d", &cid);
+            printf("Principal amount: "); scanf("%lf", &principal);
+            printf("Annual rate (%%): "); scanf("%lf", &rate);
+            printf("Term (months): "); scanf("%d", &term);
+            apply_loan(cid, principal, rate, term);
+        } else if (choice == 4) {
+            int cid; printf("Customer ID: "); scanf("%d", &cid); list_customer_loans(cid);
+        } else if (choice == 5) {
+            double principal, rate; int term; printf("Principal: "); scanf("%lf", &principal);
+            printf("Annual rate (%%): "); scanf("%lf", &rate);
+            printf("Term months: "); scanf("%d", &term);
+            print_amortization(principal, rate, term);
+        } else if (choice == 6) {
+            save_data_to_file(datafile);
+        } else if (choice == 7) {
+            save_data_to_file(datafile);
+            printf("Exiting...\n"); break;
+        } else {
+            printf("Invalid choice.\n");
+        }
+    }
+    return 0;
+}
+```
+
+// ===== Makefile =====
+
+```makefile
+CC = gcc
+CFLAGS = -std=c11 -Wall -Wextra -O2
+SRC = src/main.c src/loan.c
+OBJ = $(SRC:.c=.o)
+BIN_DIR = bin
+BIN = $(BIN_DIR)/loan_system
+
+all: $(BIN_DIR) $(BIN)
+
+$(BIN_DIR):
+	mkdir -p $(BIN_DIR)
+
+$(BIN): $(SRC)
+	$(CC) $(CFLAGS) -o $(BIN) $(SRC) -lm
+
+clean:
+	rm -f $(BIN) $(OBJ) data.txt
+
+.PHONY: all clean
+```
+
+// ===== .gitignore =====
+
+```
+/bin/
+*.o
+data.txt
+```
+
+---
+
+## Notes & recommended improvements
+
+- This is a teaching/demo application. For production, use a proper database, input validation, secure storage, unique ID generation, decimal-friendly money types, and stronger business rules for eligibility.
+- Improvements to add: update/delete customers, repay schedule with early prepayment, GUI, JSON save/load, unit tests.
+
+---
+
+If you'd like, I can: generate these files for you in a zip, convert the README to Hindi, or expand eligibility rules. Tell me which next step you want.
